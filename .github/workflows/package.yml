@@ -216,13 +216,90 @@ jobs:
       - name: tools
         run: |
           if [ "$(uname -m)" = "x86_64" ]; then
-            # macos-26-intel already preinstalls llvm@20, cmake, ninja, pkgconf, rustup, zstd, openssl@3.
-            # Avoid compiling LLVM 23 from source on Intel (no x86_64 bottle).
-            brew install dtc mtools bison unifdef
+            # macos-26-intel preinstalls llvm@20, cmake, ninja, pkgconf, rustup, zstd, openssl@3.
+            # Never let Homebrew upgrade/compile llvm@20 from source (no x86_64 bottle).
+            export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+            export HOMEBREW_NO_INSTALL_UPGRADE=1
+            export HOMEBREW_NO_AUTO_UPDATE=1
+
+            # 1. Tiny zero-dep C packages (compile in ~10s total)
+            brew install --ignore-dependencies libyaml mtools
+
+            # 2. Extract prebuilt sonoma x86_64 bottles & relocate Mach-O dylib paths
+            python3 - <<'PY'
+          import os, pathlib, subprocess, urllib.request
+
+          bottles = [
+              ("lld@20", "https://ghcr.io/v2/homebrew/core/lld/20/blobs/sha256:d4a01c675382bd918542b3a035a8731dd338c94cf1d67769fa2aa5cc84ef4a15"),
+              ("dtc", "https://ghcr.io/v2/homebrew/core/dtc/blobs/sha256:12e87f7f007759ce7137f039520358afeb48aae1d8f52c4a4bfe5f1acfb4f31c"),
+              ("bison", "https://ghcr.io/v2/homebrew/core/bison/blobs/sha256:cadf52c2fd93ef340f01a36a8468b8725f5218ee6c62773b3838b8c01c862c9b"),
+              ("unifdef", "https://ghcr.io/v2/homebrew/core/unifdef/blobs/sha256:20af4f3b948e04fda28c60eb66b3f8b641073d2b4f84ecc54c0df4172961484f"),
+          ]
+          cellar = pathlib.Path("/usr/local/Cellar")
+          for name, url in bottles:
+              tgz = pathlib.Path(f"/tmp/{name.replace('@','_')}.tar.gz")
+              req = urllib.request.Request(url, headers={"Authorization": "Bearer QQ=="})
+              with urllib.request.urlopen(req, timeout=120) as resp, tgz.open("wb") as out:
+                  out.write(resp.read())
+              subprocess.run(["tar", "-xzf", str(tgz), "-C", str(cellar)], check=True)
+              # Relocate any @@HOMEBREW_PREFIX@@ / @@HOMEBREW_CELLAR@@ in Mach-O binaries/dylibs
+              pkg_dir = cellar / name
+              for root, _, files in os.walk(pkg_dir):
+                  for fn in files:
+                      p = pathlib.Path(root) / fn
+                      if p.is_symlink() or not p.is_file():
+                          continue
+                      with p.open("rb") as fh:
+                          magic = fh.read(4)
+                      if magic not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+                          continue
+                      ot = subprocess.check_output(["otool", "-L", str(p)], text=True)
+                      changed = False
+                      for line in ot.splitlines()[1:]:
+                          dep = line.strip().split(" ", 1)[0]
+                          new_dep = dep.replace("@@HOMEBREW_PREFIX@@", "/usr/local").replace("@@HOMEBREW_CELLAR@@", "/usr/local/Cellar")
+                          if new_dep != dep:
+                              subprocess.run(["chmod", "u+w", str(p)], check=False)
+                              subprocess.run(["install_name_tool", "-change", dep, new_dep, str(p)], check=True)
+                              changed = True
+                      if changed:
+                          subprocess.run(["codesign", "-f", "-s", "-", str(p)], check=False)
+              # Create /usr/local/opt/<name> symlink and link binaries
+              versions = sorted([d for d in pkg_dir.iterdir() if d.is_dir()])
+              ver_dir = versions[-1]
+              opt_link = pathlib.Path("/usr/local/opt") / name
+              opt_link.unlink(missing_ok=True)
+              opt_link.symlink_to(ver_dir)
+              if name in ("dtc", "unifdef"):
+                  for b in (ver_dir / "bin").iterdir():
+                      dst = pathlib.Path("/usr/local/bin") / b.name
+                      dst.unlink(missing_ok=True)
+                      dst.symlink_to(b)
+              print(f"Installed & relocated bottle {name} -> {ver_dir}", flush=True)
+          PY
+
             LLVM_PREFIX=$(brew --prefix llvm@20)
-            if [ -x "$LLVM_PREFIX/bin/lld-link" ]; then
-              LLD_PREFIX="$LLVM_PREFIX"
-            else
+            LLD_PREFIX="/usr/local/opt/lld@20"
+            BISON_PREFIX="/usr/local/opt/bison"
+            sudo mkdir -p /opt/homebrew/opt /usr/local/opt
+            sudo ln -sfn "$LLVM_PREFIX" /opt/homebrew/opt/llvm
+            sudo ln -sfn "$LLVM_PREFIX" /usr/local/opt/llvm
+
+            # 3. Prebuilt ipsw binary (2s)
+            mkdir -p "$HOME/.local/bin"
+            curl -sSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz \
+              | tar -xz -C "$HOME/.local/bin" ipsw
+            chmod +x "$HOME/.local/bin/ipsw"
+            export PATH="$HOME/.local/bin:/usr/local/opt/bison/bin:$PATH"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+            # Verify tools execute cleanly right now
+            "$LLD_PREFIX/bin/lld-link" --version
+            dtc --version
+            /usr/local/opt/bison/bin/bison --version
+            unifdef -V || true
+            ipsw version
+          else
               brew install lld@20
               LLD_PREFIX=$(brew --prefix lld@20)
             fi
@@ -241,7 +318,7 @@ jobs:
             LLVM_PREFIX=$(brew --prefix llvm)
             LLD_PREFIX=$(brew --prefix lld)
           fi
-          BISON_PREFIX=$(brew --prefix bison)
+          BISON_PREFIX="${BISON_PREFIX:-$(brew --prefix bison)}"
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
             echo "$HOME/.cargo/bin"
