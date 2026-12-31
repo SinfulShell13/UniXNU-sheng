@@ -301,6 +301,14 @@ jobs:
             mkdir -p "$HOME/.local/glslang"
             curl -sSL https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-macos-universal-release.tar.gz | tar -xz -C "$HOME/.local/glslang"
             for b in "$HOME/.local/glslang"/bin/*; do [ -f "$b" ] && ln -sf "$b" "$HOME/.local/bin/$(basename "$b")"; done
+            # 5. Expose ld.lld and llvm-* helpers on PATH (keep Homebrew clang OFF PATH)
+            ln -sf "$LLD_PREFIX/bin/ld.lld" "$HOME/.local/bin/ld.lld"
+            for helper in llvm-nm llvm-objcopy llvm-size llvm-readelf; do
+              ln -sf "$LLVM_PREFIX/bin/$helper" "$HOME/.local/bin/$helper"
+            done
+            ld.lld --version
+            llvm-objcopy --version
+            llvm-nm --version
             glslangValidator --version
             ipsw version
           else
