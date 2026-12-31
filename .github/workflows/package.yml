@@ -215,9 +215,32 @@ jobs:
 
       - name: tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          if [ "$(uname -m)" = "x86_64" ]; then
+            # macos-26-intel already preinstalls llvm@20, cmake, ninja, pkgconf, rustup, zstd, openssl@3.
+            # Avoid compiling LLVM 23 from source on Intel (no x86_64 bottle).
+            brew install dtc mtools bison unifdef
+            LLVM_PREFIX=$(brew --prefix llvm@20)
+            if [ -x "$LLVM_PREFIX/bin/lld-link" ]; then
+              LLD_PREFIX="$LLVM_PREFIX"
+            else
+              brew install lld@20
+              LLD_PREFIX=$(brew --prefix lld@20)
+            fi
+            # Make /opt/homebrew/opt/llvm and /usr/local/opt/llvm point to preinstalled llvm@20
+            sudo mkdir -p /opt/homebrew/opt /usr/local/opt
+            sudo ln -sfn "$LLVM_PREFIX" /opt/homebrew/opt/llvm
+            sudo ln -sfn "$LLVM_PREFIX" /usr/local/opt/llvm
+            # Download prebuilt ipsw binary in 2s
+            mkdir -p "$HOME/.local/bin"
+            curl -sSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz               | tar -xz -C "$HOME/.local/bin" ipsw
+            chmod +x "$HOME/.local/bin/ipsw"
+            export PATH="$HOME/.local/bin:$PATH"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          else
+            brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
+            LLVM_PREFIX=$(brew --prefix llvm)
+            LLD_PREFIX=$(brew --prefix lld)
+          fi
           BISON_PREFIX=$(brew --prefix bison)
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
