@@ -223,7 +223,7 @@ jobs:
             export HOMEBREW_NO_AUTO_UPDATE=1
 
             # 1. Tiny zero-dep C packages (compile in ~10s total)
-            brew install --ignore-dependencies libyaml mtools
+            brew install --ignore-dependencies mtools
 
             # 2. Extract prebuilt sonoma x86_64 bottles & relocate Mach-O dylib paths
             python3 - <<'PY'
@@ -287,8 +287,7 @@ jobs:
 
             # 3. Prebuilt ipsw binary (2s)
             mkdir -p "$HOME/.local/bin"
-            curl -sSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz \
-              | tar -xz -C "$HOME/.local/bin" ipsw
+            curl -sSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz | tar -xz -C "$HOME/.local/bin" ipsw
             chmod +x "$HOME/.local/bin/ipsw"
             export PATH="$HOME/.local/bin:/usr/local/opt/bison/bin:$PATH"
             echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -299,20 +298,6 @@ jobs:
             /usr/local/opt/bison/bin/bison --version
             unifdef -V || true
             ipsw version
-          else
-              brew install lld@20
-              LLD_PREFIX=$(brew --prefix lld@20)
-            fi
-            # Make /opt/homebrew/opt/llvm and /usr/local/opt/llvm point to preinstalled llvm@20
-            sudo mkdir -p /opt/homebrew/opt /usr/local/opt
-            sudo ln -sfn "$LLVM_PREFIX" /opt/homebrew/opt/llvm
-            sudo ln -sfn "$LLVM_PREFIX" /usr/local/opt/llvm
-            # Download prebuilt ipsw binary in 2s
-            mkdir -p "$HOME/.local/bin"
-            curl -sSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz               | tar -xz -C "$HOME/.local/bin" ipsw
-            chmod +x "$HOME/.local/bin/ipsw"
-            export PATH="$HOME/.local/bin:$PATH"
-            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           else
             brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
             LLVM_PREFIX=$(brew --prefix llvm)
